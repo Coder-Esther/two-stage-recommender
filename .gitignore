@@ -1,0 +1,18 @@
+# Data stays out of Git: it is large, and the warehouse can be rebuilt from raw.
+data/
+# Catches a database or data file saved outside data/ by mistake.
+*.duckdb
+*.duckdb.wal
+*.jsonl
+*.parquet
+
+# Rebuilt from requirements.txt
+.venv/
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets
+.env
