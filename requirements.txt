@@ -1,3 +1,4 @@
 # Exact versions, so a rebuild gives the same results.
 duckdb==2.0.1
 pytest==9.2.0
+numpy==2.5.5
