@@ -30,20 +30,45 @@ GROUPS = [
 ]
 
 
-def connect(path):
-    """Open the warehouse with a `train` table, the only interactions a model may read."""
+def connect(path, days_back=0):
+    """Open the warehouse as it looked on one date.
+
+    `train` holds everything before that date, and is all a model may read. `future`
+    holds what happened next, for checking its answers. With days_back=0 the date is
+    the start of validation. A larger value goes back in time, so that stage 4 can
+    learn from past dates without touching validation.
+    """
     con = duckdb.connect(str(path), read_only=True)
+    con.execute("""
+        CREATE TEMP TABLE cutoff AS
+        SELECT
+            val_start - to_days($back::INTEGER) AS moment,
+            -- Every date gets a future as long as the validation period.
+            val_start - to_days($back::INTEGER) + (test_start - val_start) AS future_end
+        FROM warehouse.split_cutoffs
+    """, {"back": days_back})
+    if days_back:
+        overlaps = con.execute("SELECT future_end > val_start FROM cutoff, warehouse.split_cutoffs").fetchall()[0][0]
+        if overlaps:
+            con.close()
+            raise ValueError(f"{days_back} days back is too recent: its future would overlap validation")
     con.execute("""
         CREATE TEMP TABLE train AS
         SELECT user_id, item_id, reviewed_at, rating
-        FROM warehouse.fact_interactions
-        WHERE split = 'train'
+        FROM warehouse.fact_interactions, cutoff
+        WHERE reviewed_at < moment
+    """)
+    con.execute("""
+        CREATE TEMP TABLE future AS
+        SELECT user_id, item_id, rating
+        FROM warehouse.fact_interactions, cutoff
+        WHERE reviewed_at >= moment AND reviewed_at < future_end
     """)
     return con
 
 
 def load_truth(con):
-    """What each validation user went on to like: {group: {user: {item, ...}}}.
+    """What each user went on to like after the cut-off: {group: {user: {item, ...}}}.
 
     New items stay in as misses, because a real system would face them too.
     """
@@ -51,12 +76,10 @@ def load_truth(con):
         SELECT
             user_id,
             item_id,
-            CASE WHEN u.first_split = 'train' THEN 'known user, ' ELSE 'new user, ' END
-            || CASE WHEN i.first_split = 'train' THEN 'known item' ELSE 'new item' END
-        FROM warehouse.fact_interactions
-        JOIN warehouse.dim_users u USING (user_id)
-        JOIN warehouse.dim_items i USING (item_id)
-        WHERE split = 'val' AND rating >= ?
+            CASE WHEN user_id IN (SELECT user_id FROM train) THEN 'known user, ' ELSE 'new user, ' END
+            || CASE WHEN item_id IN (SELECT item_id FROM train) THEN 'known item' ELSE 'new item' END
+        FROM future
+        WHERE rating >= ?
         ORDER BY user_id, item_id
     """, [POSITIVE_RATING]).fetchall()
     truth = {group: defaultdict(set) for group in GROUPS}
@@ -96,9 +119,9 @@ def rank_by_popularity(con, days=None):
     """Items with the most positive training reviews, optionally only recent ones."""
     return [item for (item,) in con.execute("""
         SELECT item_id
-        FROM train, warehouse.split_cutoffs
+        FROM train, cutoff
         WHERE rating >= $rating
-          AND ($days IS NULL OR reviewed_at >= val_start - to_days($days::INTEGER))
+          AND ($days IS NULL OR reviewed_at >= moment - to_days($days::INTEGER))
         GROUP BY item_id
         ORDER BY count(*) DESC, item_id  -- item_id keeps ties in a fixed order
     """, {"rating": POSITIVE_RATING, "days": days}).fetchall()]
@@ -109,7 +132,7 @@ def recommend_popular(ranked, history):
 
 
 def similar_items(con, history, min_shared):
-    """Items reviewed by the same people as the user's past items: {user: [item, ...]}.
+    """Items reviewed by the same people as the user's past items: {user: {item: score}}, best first.
 
     Each shared reviewer adds 1 / sqrt(reviews of A * reviews of B), which is cosine
     similarity. Without it, very popular items would look similar to everything.
@@ -145,15 +168,15 @@ def similar_items(con, history, min_shared):
             JOIN item_counts AS other_count ON other_count.item_id = pairs.other_item
             GROUP BY wanted.user_id, pairs.other_item
         )
-        SELECT scored.user_id, scored.other_item
+        SELECT scored.user_id, scored.other_item, scored.score
         FROM scored
         ANTI JOIN wanted ON wanted.user_id = scored.user_id AND wanted.item_id = scored.other_item
         QUALIFY row_number() OVER (PARTITION BY scored.user_id ORDER BY score DESC, other_item) <= $length
         ORDER BY scored.user_id, score DESC, other_item
     """, {"users": known_users, "length": LIST_LENGTH, "min_shared": min_shared}).fetchall()
-    similar = defaultdict(list)
-    for user, item in rows:
-        similar[user].append(item)
+    similar = defaultdict(dict)
+    for user, item, score in rows:
+        similar[user][item] = score
     return similar
 
 
@@ -161,7 +184,7 @@ def recommend_item_to_item(similar, fallback, history):
     """Similar items first, then popular items to fill the remaining places."""
     recommendations = {}
     for user, seen in history.items():
-        first = top_unseen(similar.get(user, []), seen)
+        first = top_unseen(list(similar.get(user, ())), seen)
         chosen = set(first)
         rest = [item for item in fallback[user] if item not in chosen]
         recommendations[user] = (first + rest)[:LIST_LENGTH]

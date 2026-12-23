@@ -63,7 +63,7 @@ def test_similar_items_come_first_and_seen_items_are_removed(con):
 
 def test_pairs_with_too_few_shared_reviewers_are_dropped(con):
     history = baselines.load_history(con, ["known"])
-    assert baselines.similar_items(con, history, 1)["known"] == ["y"]
+    assert list(baselines.similar_items(con, history, 1)["known"]) == ["y"]
     assert not baselines.similar_items(con, history, 2)  # only "friend" links x and y
 
 

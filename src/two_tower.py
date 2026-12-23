@@ -2,6 +2,7 @@
 
 import re
 from collections import Counter, defaultdict
+from itertools import zip_longest
 
 import numpy as np
 import torch
@@ -67,8 +68,8 @@ class Catalogue:
         """One example per liked review: the item, and what the user liked before it."""
         rows = con.execute("""
             SELECT user_id, item_id, reviewed_at,
-                   $days IS NULL OR reviewed_at >= val_start - to_days($days::INTEGER)
-            FROM train, warehouse.split_cutoffs
+                   $days IS NULL OR reviewed_at >= moment - to_days($days::INTEGER)
+            FROM train, cutoff
             WHERE rating >= 4
             ORDER BY user_id, reviewed_at, item_id
         """, {"days": days}).fetchall()
@@ -218,6 +219,6 @@ def mix(first, second, length):
     """Take turns between two lists, skipping repeats."""
     mixed = {}
     for user in first:
-        turns = (item for pair in zip(first[user], second[user]) for item in pair)
+        turns = (item for pair in zip_longest(first[user], second[user]) for item in pair if item is not None)
         mixed[user] = list(dict.fromkeys(turns))[:length]
     return mixed
