@@ -38,10 +38,10 @@ SETTINGS = {
 }
 
 
-def load_examples(category, back):
-    path = features_path(category, back)
+def load_examples(category, back, exam="val", seed=0):
+    path = features_path(category, back, exam, seed)
     if not path.exists():
-        raise FileNotFoundError(f"Run src/features.py {category} --back {back} first")
+        raise FileNotFoundError(f"Run src/features.py {category} --back {back} --exam {exam} --seed {seed} first")
     with np.load(path) as data:
         return dict(data)
 

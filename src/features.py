@@ -2,9 +2,9 @@
 
 Usage: .venv\\Scripts\\python.exe src\\features.py Musical_Instruments --back 365
 
---back 0 is the validation date. Larger values are past dates to learn from. Each
-date gets its own two-tower model, because one trained on later data would already
-know the answers.
+--back 0 is the exam date. Larger values are past dates to learn from. Each date gets
+its own two-tower model, because one trained on later data would already know the
+answers. --exam test does the same for the test split (see baselines.connect).
 """
 
 import argparse
@@ -31,8 +31,9 @@ MATCH_CLUES = ["same_store_items", "item_to_item_score", "two_tower_score", "ret
 CLUES = ITEM_CLUES + USER_CLUES + MATCH_CLUES
 
 
-def features_path(category, back):
-    return ROOT / "data" / "features" / category.lower() / f"back_{back}.npz"
+def features_path(category, back, exam="val", seed=0):
+    name = f"back_{back}" if (exam, seed) == ("val", 0) else f"{exam}_seed{seed}_back_{back}"
+    return ROOT / "data" / "features" / category.lower() / f"{name}.npz"
 
 
 def fit_two_tower(con, days, steps, seed=0):
@@ -116,6 +117,9 @@ def build_examples(con, model, catalogue, days, min_shared, keep_all_users, leng
     """
     truth = load_truth(con)["all"]
     history = load_history(con, truth)
+    known = [user for user in truth if history[user]]
+    new_user = next(user for user in truth if not history[user])
+    history = {user: history[user] for user in [*known, new_user]}  # one stands for all new users
     popular = recommend_popular(rank_by_popularity(con, days), history)
     similar = similar_items(con, history, min_shared)
     lists = mix(
@@ -123,15 +127,13 @@ def build_examples(con, model, catalogue, days, min_shared, keep_all_users, leng
         recommend_item_to_item(similar, popular, history),
         length,
     )
-    found = {user: [item in truth[user] for item in lists[user]] for user in truth}
+    found = {user: [item in truth[user] for item in lists[user]] for user in known}
     # A user with no correct candidate teaches the ranker nothing: every order is
     # equally wrong. Validation keeps everyone, so that its scores stay honest.
-    known = [user for user in truth if history[user] and (keep_all_users or any(found[user]))]
-    new = [user for user in truth if not history[user]]
-    shared = lists[new[0]]
+    known = [user for user in known if keep_all_users or any(found[user])]
     candidates = np.array(
         [[catalogue.position[item] for item in lists[user]] for user in known]
-        + [[catalogue.position[item] for item in shared]]
+        + [[catalogue.position[item] for item in lists[new_user]]]
     )
     items = item_clues(con, catalogue)[candidates]
     users = np.broadcast_to(
@@ -149,15 +151,15 @@ def build_examples(con, model, catalogue, days, min_shared, keep_all_users, leng
     }
 
 
-def main(category, back):
+def main(category, back, exam, seed):
     started = time.time()
     torch.use_deterministic_algorithms(True)
-    con = connect(warehouse_path(category), back)
+    con = connect(warehouse_path(category), back, exam)
     days, steps = TWO_TOWER[category]
-    model, catalogue = fit_two_tower(con, days, steps)
+    model, catalogue = fit_two_tower(con, days, steps, seed)
     print(f"{back} days back: two-tower trained on {len(catalogue.targets):,} examples, {time.time() - started:.0f}s", flush=True)
     data = build_examples(con, model, catalogue, BEST_DAYS[category], BEST_SHARED[category], keep_all_users=back == 0)
-    path = features_path(category, back)
+    path = features_path(category, back, exam, seed)
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(path, **data)
     print(f"{len(data['users']):,} known users, {time.time() - started:.0f}s")
@@ -166,6 +168,8 @@ def main(category, back):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("category", choices=list(TWO_TOWER))
-    parser.add_argument("--back", type=int, default=0, help="days before validation starts")
+    parser.add_argument("--back", type=int, default=0, help="days before the exam starts")
+    parser.add_argument("--exam", choices=["val", "test", "old"], default="val")
+    parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
-    main(args.category, args.back)
+    main(args.category, args.back, args.exam, args.seed)

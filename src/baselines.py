@@ -30,28 +30,46 @@ GROUPS = [
 ]
 
 
-def connect(path, days_back=0):
+def connect(path, days_back=0, exam="val"):
     """Open the warehouse as it looked on one date.
 
     `train` holds everything before that date, and is all a model may read. `future`
-    holds what happened next, for checking its answers. With days_back=0 the date is
-    the start of validation. A larger value goes back in time, so that stage 4 can
-    learn from past dates without touching validation.
+    holds what happened next, for checking its answers.
+
+    exam: which split is being predicted.
+        "val"   the date is the start of validation
+        "test"  the date is the start of test, so validation counts as the past
+        "old"   answers come from test, but models stop at the start of validation.
+                This shows the cost of not retraining for a year.
+    days_back: go further back, so that the ranker can learn from past dates.
     """
     con = duckdb.connect(str(path), read_only=True)
     con.execute("""
         CREATE TEMP TABLE cutoff AS
+        WITH dates AS (
+            SELECT
+                CASE WHEN $exam = 'test' THEN test_start ELSE val_start END AS exam_start,
+                -- Every past date gets a future as long as the validation period.
+                test_start - val_start AS future_length,
+                val_start,
+                test_start
+            FROM warehouse.split_cutoffs
+        )
         SELECT
-            val_start - to_days($back::INTEGER) AS moment,
-            -- Every date gets a future as long as the validation period.
-            val_start - to_days($back::INTEGER) + (test_start - val_start) AS future_end
-        FROM warehouse.split_cutoffs
-    """, {"back": days_back})
+            exam_start,
+            exam_start - to_days($back::INTEGER) AS moment,
+            CASE WHEN $exam = 'old' THEN test_start ELSE moment END AS future_start,
+            CASE
+                WHEN $exam = 'val' OR $back > 0 THEN moment + future_length
+                ELSE 'infinity'::TIMESTAMP
+            END AS future_end
+        FROM dates
+    """, {"back": days_back, "exam": exam})
     if days_back:
-        overlaps = con.execute("SELECT future_end > val_start FROM cutoff, warehouse.split_cutoffs").fetchall()[0][0]
+        overlaps = con.execute("SELECT future_end > exam_start FROM cutoff").fetchall()[0][0]
         if overlaps:
             con.close()
-            raise ValueError(f"{days_back} days back is too recent: its future would overlap validation")
+            raise ValueError(f"{days_back} days back is too recent: its future would overlap the {exam} split")
     con.execute("""
         CREATE TEMP TABLE train AS
         SELECT user_id, item_id, reviewed_at, rating
@@ -60,9 +78,9 @@ def connect(path, days_back=0):
     """)
     con.execute("""
         CREATE TEMP TABLE future AS
-        SELECT user_id, item_id, rating
+        SELECT user_id, item_id, reviewed_at, rating
         FROM warehouse.fact_interactions, cutoff
-        WHERE reviewed_at >= moment AND reviewed_at < future_end
+        WHERE reviewed_at >= future_start AND reviewed_at < future_end
     """)
     return con
 

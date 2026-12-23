@@ -8,6 +8,10 @@ import numpy as np
 import torch
 from torch import nn
 
+# The number of threads changes the order in which numbers are added, and so the
+# rounding and the trained model. Fixing it means everyone gets the same results.
+torch.set_num_threads(2)
+
 MAX_WORDS = 30  # long titles repeat themselves, so later words add little
 MAX_HISTORY = 10
 MIN_WORD_ITEMS = 5  # a word on fewer items is too rare to learn from
