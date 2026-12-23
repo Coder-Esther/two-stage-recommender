@@ -24,12 +24,12 @@ OTHER_FUTURE = [("known", "z", 100, 5), ("fresh", "y", 101, 5), ("f1", "y", 102,
                 ("f3", "y", 104, 5)]
 
 
-def open_tiny(folder, rows):
+def open_tiny(folder, rows, extra_items=()):
     folder.mkdir()
     write_raw(
         folder,
         [review(user, name, day * DAY, float(rating)) for user, name, day, rating in rows],
-        [item(name) for name in ("old", "disliked", "x", "y", "z", "new_hit")],
+        [item(name) for name in ("old", "disliked", "x", "y", "z", "new_hit", *extra_items)],
     )
     build("Tiny", folder, folder / "tiny.duckdb")
     return baselines.connect(folder / "tiny.duckdb")
