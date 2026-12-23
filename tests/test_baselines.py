@@ -54,11 +54,17 @@ def test_recent_popularity_ignores_old_reviews(con):
 def test_similar_items_come_first_and_seen_items_are_removed(con):
     history = baselines.load_history(con, ["known", "fresh"])
     popular = baselines.recommend_popular(baselines.rank_by_popularity(con), history)
-    result = baselines.recommend_item_to_item(baselines.similar_items(con, history), popular, history)
+    result = baselines.recommend_item_to_item(baselines.similar_items(con, history, 1), popular, history)
     assert result["known"][0] == "y"  # "friend" reviewed both x and y
     assert "x" not in result["known"]
     assert result["fresh"] == popular["fresh"]  # no history, so popular items only
     assert all(len(items) == len(set(items)) for items in result.values())
+
+
+def test_pairs_with_too_few_shared_reviewers_are_dropped(con):
+    history = baselines.load_history(con, ["known"])
+    assert baselines.similar_items(con, history, 1)["known"] == ["y"]
+    assert not baselines.similar_items(con, history, 2)  # only "friend" links x and y
 
 
 def test_truth_holds_only_liked_validation_items(con):
@@ -79,6 +85,6 @@ def test_changing_the_future_does_not_change_recommendations(tmp_path):
                 baselines.recommend_random(con, history),
                 baselines.rank_by_popularity(con),
                 baselines.rank_by_popularity(con, days=30),
-                baselines.similar_items(con, history),
+                baselines.similar_items(con, history, 1),
             ))
     assert results[0] == results[1]

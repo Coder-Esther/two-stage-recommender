@@ -1,16 +1,19 @@
-"""Check the real warehouse. Run src/pipeline.py first."""
+"""Check the real warehouses. Run src/pipeline.py first."""
 
 import duckdb
 import pytest
 
 from pipeline import warehouse_path
 
-CATEGORY = "All_Beauty"
+CATEGORIES = ["All_Beauty", "Musical_Instruments"]
 
 
-@pytest.fixture(scope="module")
-def con():
-    with duckdb.connect(str(warehouse_path(CATEGORY)), read_only=True) as connection:
+@pytest.fixture(scope="module", params=CATEGORIES)
+def con(request):
+    path = warehouse_path(request.param)
+    if not path.exists():
+        pytest.skip(f"{request.param} has not been built")
+    with duckdb.connect(str(path), read_only=True) as connection:
         yield connection
 
 

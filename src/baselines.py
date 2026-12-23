@@ -16,6 +16,10 @@ from pipeline import warehouse_path
 
 LIST_LENGTH = 100
 WINDOWS = [30, 90, 180, 365]  # days of training data that count as "recent"
+MIN_SHARED = [2, 3, 5, 10]  # how many reviewers two items must share to count as similar
+# The settings that won on validation. Later stages compare against these.
+BEST_DAYS = {"All_Beauty": 30, "Musical_Instruments": 90}
+BEST_SHARED = {"All_Beauty": 2, "Musical_Instruments": 5}
 POSITIVE_RATING = 4  # 4 and 5 stars count as "the user liked it"
 GROUPS = [
     "all",
@@ -104,32 +108,49 @@ def recommend_popular(ranked, history):
     return {user: top_unseen(ranked, seen) for user, seen in history.items()}
 
 
-def similar_items(con, history):
+def similar_items(con, history, min_shared):
     """Items reviewed by the same people as the user's past items: {user: [item, ...]}.
 
     Each shared reviewer adds 1 / sqrt(reviews of A * reviews of B), which is cosine
     similarity. Without it, very popular items would look similar to everything.
+    min_shared drops pairs with too few shared reviewers, which are often coincidence.
     """
     known_users = [user for user, seen in history.items() if seen]
+    # Counting each pair of items once, then looking pairs up for each user, is far
+    # cheaper than walking through every neighbour of every user.
     rows = con.execute("""
-        WITH item_counts AS (
+        WITH wanted AS (
+            SELECT user_id, item_id FROM train WHERE user_id IN (SELECT unnest($users))
+        ),
+        item_counts AS (
             SELECT item_id, count(*) AS reviews FROM train GROUP BY item_id
+        ),
+        pairs AS (
+            SELECT a.item_id AS past_item, b.item_id AS other_item, count(*) AS shared
+            FROM train AS a
+            JOIN train AS b ON a.user_id = b.user_id AND a.item_id <> b.item_id
+            WHERE a.item_id IN (SELECT item_id FROM wanted)
+            GROUP BY a.item_id, b.item_id
+            HAVING count(*) >= $min_shared
+        ),
+        scored AS (
+            SELECT
+                wanted.user_id,
+                pairs.other_item,
+                -- Rounding stops tiny floating-point differences from changing the order.
+                round(sum(shared / sqrt(past_count.reviews * other_count.reviews)), 9) AS score
+            FROM wanted
+            JOIN pairs ON pairs.past_item = wanted.item_id
+            JOIN item_counts AS past_count ON past_count.item_id = pairs.past_item
+            JOIN item_counts AS other_count ON other_count.item_id = pairs.other_item
+            GROUP BY wanted.user_id, pairs.other_item
         )
-        SELECT past.user_id, other.item_id
-        FROM train AS past
-        JOIN train AS neighbour
-          ON neighbour.item_id = past.item_id AND neighbour.user_id <> past.user_id
-        JOIN train AS other
-          ON other.user_id = neighbour.user_id AND other.item_id <> past.item_id
-        JOIN item_counts AS past_count ON past_count.item_id = past.item_id
-        JOIN item_counts AS other_count ON other_count.item_id = other.item_id
-        WHERE past.user_id IN (SELECT unnest($users))
-        GROUP BY past.user_id, other.item_id
-        -- Rounding stops tiny floating-point differences from changing the order.
-        ORDER BY past.user_id,
-                 round(sum(1 / sqrt(past_count.reviews * other_count.reviews)), 9) DESC,
-                 other.item_id
-    """, {"users": known_users}).fetchall()
+        SELECT scored.user_id, scored.other_item
+        FROM scored
+        ANTI JOIN wanted ON wanted.user_id = scored.user_id AND wanted.item_id = scored.other_item
+        QUALIFY row_number() OVER (PARTITION BY scored.user_id ORDER BY score DESC, other_item) <= $length
+        ORDER BY scored.user_id, score DESC, other_item
+    """, {"users": known_users, "length": LIST_LENGTH, "min_shared": min_shared}).fetchall()
     similar = defaultdict(list)
     for user, item in rows:
         similar[user].append(item)
@@ -172,8 +193,19 @@ def main(category):
     scores = {name: score_users(recs, truth["all"]) for name, recs in models.items()}
     best = max((f"popular ({days} days)" for days in WINDOWS), key=lambda name: scores[name]["Recall@100"].mean())
 
-    similar = similar_items(con, history)
-    models["item-to-item"] = recommend_item_to_item(similar, models[best], history)
+    # Every version gives new users the same list, so known users decide between them.
+    print("Item-to-item for known users and known items, by shared reviewers needed")
+    best_recall = -1.0
+    for min_shared in MIN_SHARED:
+        candidate = similar_items(con, history, min_shared)
+        recs = recommend_item_to_item(candidate, models[best], history)
+        result = score_users(recs, truth["known user, known item"])
+        print(f"  {min_shared:>2} or more: {len(candidate):>6,} users with suggestions   "
+              + "   ".join(f"{metric} {values.mean():.3%}" for metric, values in result.items()))
+        if result["Recall@100"].mean() > best_recall:
+            best_recall, best_shared = result["Recall@100"].mean(), min_shared
+            similar, models["item-to-item"] = candidate, recs
+    print(f"Best: {best_shared} or more")
 
     ceiling = np.mean([len(items & known_items) / len(items) for items in truth["all"].values()])
     print(f"Best possible recall without new items: {ceiling:.1%}")

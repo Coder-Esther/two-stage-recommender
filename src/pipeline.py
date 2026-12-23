@@ -59,7 +59,7 @@ def print_summary(path: Path) -> None:
             print(f"  {table:<30}{rows:>10,}")
 
         print("\nSplits (known = already seen in train)")
-        print(f"  {'split':<7}{'first':<12}{'last':<12}{'rows':>9}{'known user':>12}{'known item':>12}{'both':>9}")
+        print(f"  {'split':<7}{'first':<12}{'last':<12}{'rows':>11}{'known user':>12}{'known item':>12}{'both':>12}")
         splits = con.execute("""
             SELECT
                 f.split, min(reviewed_at)::DATE, max(reviewed_at)::DATE, count(*),
@@ -73,7 +73,7 @@ def print_summary(path: Path) -> None:
             ORDER BY 2
         """).fetchall()
         for split, first, last, rows, user, item, both in splits:
-            print(f"  {split:<7}{first!s:<12}{last!s:<12}{rows:>9,}{user:>12,}{item:>12,}{both:>9,}")
+            print(f"  {split:<7}{first!s:<12}{last!s:<12}{rows:>11,}{user:>12,}{item:>12,}{both:>12,}")
 
 
 if __name__ == "__main__":

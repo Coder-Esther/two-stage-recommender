@@ -37,7 +37,7 @@ FROM read_json(
         description: 'VARCHAR[]',
         categories: 'VARCHAR[]',
         details: 'JSON',
-        price: 'DOUBLE',
+        price: 'VARCHAR',  -- a few prices are text, such as 'from 70.61'
         average_rating: 'DOUBLE',
         rating_number: 'BIGINT'
     }

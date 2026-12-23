@@ -72,7 +72,9 @@ SELECT
     parent_asin AS item_id,
     average_rating,
     rating_number,
-    price,
+    -- '—' means no price, and 'from 70.61' is the lowest price of several variants.
+    -- Any other text still fails the CAST, so new surprises are not hidden.
+    CAST(nullif(replace(price, 'from ', ''), '—') AS DOUBLE) AS price,
     details ->> '$."Is Discontinued By Manufacturer"' AS is_discontinued,
     details ->> '$."Best Sellers Rank"' AS best_sellers_rank
 FROM staging.items;

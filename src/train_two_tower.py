@@ -2,6 +2,7 @@
 
 Train one setting:   .venv\\Scripts\\python.exe src\\train_two_tower.py All_Beauty --text --days 90
 Compare the best:    .venv\\Scripts\\python.exe src\\train_two_tower.py All_Beauty --report
+Add --seed 1 to the report to see another random start.
 
 Choices are made on validation. The test split is never read here.
 """
@@ -14,7 +15,8 @@ import numpy as np
 import torch
 
 from baselines import (
-    GROUPS, LIST_LENGTH, connect, load_history, load_truth, print_scores, rank_by_popularity, recommend_popular,
+    BEST_DAYS, BEST_SHARED, GROUPS, LIST_LENGTH, connect, load_history, load_truth, print_scores,
+    rank_by_popularity, recommend_item_to_item, recommend_popular, similar_items,
 )
 from metrics import coverage, score_users
 from pipeline import ROOT, warehouse_path
@@ -24,7 +26,7 @@ BATCH = 1024
 LEARNING_RATE = 3e-3
 CHECK_EVERY = 100
 PATIENCE = 4  # stop after this many checks in a row without a better score
-BASELINE_DAYS = 30  # the best window from stage 2
+CHECK_USERS = 50_000  # enough users to compare checkpoints without slowing training down
 
 
 def model_dir(category):
@@ -41,6 +43,12 @@ def train(category, use_text, days, steps, seed):
     con = connect(warehouse_path(category))
     truth = load_truth(con)
     history = load_history(con, truth["all"])
+    # The same users are used for every setting, so the scores can be compared.
+    users = sorted(truth["all"])
+    if len(users) > CHECK_USERS:
+        users = np.random.default_rng(0).choice(users, CHECK_USERS, replace=False).tolist()
+    truth = {"all": {user: truth["all"][user] for user in users}}
+    history = {user: history[user] for user in users}
     catalogue = Catalogue(con, days)
     model = TwoTower(catalogue, use_text)
     optimiser = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
@@ -76,7 +84,7 @@ def load_model(con, saved):
     return model, catalogue
 
 
-def report(category):
+def report(category, seed):
     con = connect(warehouse_path(category))
     truth = load_truth(con)
     history = load_history(con, truth["all"])
@@ -92,15 +100,22 @@ def report(category):
         max((run for run in first_seed if run["use_text"] == use_text), key=lambda run: run["recall"])
         for use_text in (False, True)
     )
-    print(f"Chosen: ids days={ids['days'] or 'all'}, text days={text['days'] or 'all'}")
+    print(f"Chosen: ids days={ids['days'] or 'all'}, text days={text['days'] or 'all'}. Showing seed {seed}")
+    ids, text = (
+        next(run for run in saved if (run["use_text"], run["days"], run["seed"]) == (best["use_text"], best["days"], seed))
+        for best in (ids, text)
+    )
 
-    popular = recommend_popular(rank_by_popularity(con, BASELINE_DAYS), history)
-    models = {"popular (30 days)": popular}
+    popular = recommend_popular(rank_by_popularity(con, BEST_DAYS[category]), history)
+    popular_name = f"popular ({BEST_DAYS[category]} days)"
+    similar = similar_items(con, history, BEST_SHARED[category])
+    models = {popular_name: popular, "item-to-item": recommend_item_to_item(similar, popular, history)}
     model, catalogue = load_model(con, ids)
     models["two-tower, IDs only"] = recommend(model, catalogue, history, LIST_LENGTH)
     model, catalogue = load_model(con, text)
     models["two-tower"] = recommend(model, catalogue, history, LIST_LENGTH)
     models["mix"] = mix(models["two-tower"], popular, LIST_LENGTH)
+    models["mix, item-to-item"] = mix(models["two-tower"], models["item-to-item"], LIST_LENGTH)
     models["two-tower, full"] = recommend(model, catalogue, history, LIST_LENGTH, "all")
     models["mix, full"] = mix(models["two-tower, full"], popular, LIST_LENGTH)
 
@@ -110,7 +125,7 @@ def report(category):
         for name, recs in models.items():
             print_scores(name, score_users(recs, truth[group]))
 
-    print("\nDifference from popular (30 days)  [95% range]")
+    print(f"\nDifference from {popular_name}  [95% range]")
     for group in GROUPS[:2]:
         base = score_users(popular, truth[group])
         print(f"  {group}")
@@ -145,6 +160,6 @@ if __name__ == "__main__":
     parser.add_argument("--report", action="store_true", help="compare the saved models instead of training")
     args = parser.parse_args()
     if args.report:
-        report(args.category)
+        report(args.category, args.seed)
     else:
         train(args.category, args.text, args.days, args.steps, args.seed)

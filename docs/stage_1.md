@@ -102,7 +102,7 @@ Risks that remain, which the code can't prevent:
 
 ## Tests
 
-There are 22 tests, and all of them passed on All_Beauty.
+There were 22 tests at the end of this stage, and all of them passed on All_Beauty.
 
 - `test_small.py` checks the logic on tiny made-up data with known answers.
 - `test_warehouse.py` checks keys, missing values, row counts, splits and leakage
@@ -111,6 +111,33 @@ There are 22 tests, and all of them passed on All_Beauty.
 
 SHA-256 checksums from before and after the build also matched, so the raw files
 were not changed.
+
+## Musical_Instruments
+
+We ran the same pipeline on the second dataset before stage 4.
+
+| | All_Beauty | Musical_Instruments |
+|---|---|---|
+| Interactions | 693,929 | 2,975,551 |
+| Users | 631,986 | 1,762,679 |
+| Items | 112,590 | 213,593 |
+| Users with 2 or more items | 7% | 25% |
+
+| Split | From | Rows | Known user | Known item | Both known |
+|---|---|---|---|---|---|
+| train | 1999-08-26 | 2,380,440 | 2,380,440 | 2,380,440 | 2,380,440 |
+| val | 2021-06-15 | 297,555 | 98,396 | 250,335 | 82,397 |
+| test | 2022-06-12 | 297,556 | 76,681 | 189,274 | 50,100 |
+
+What was different:
+
+- **Text prices.** 38 prices were text: "—" (no price) or "from 70.61" (the lowest
+  price of several variants). The strict schema stopped the build, so we found them.
+  The pipeline now converts exactly those two forms, and anything else still fails.
+- **`Best Sellers Rank`** appears on 105,215 items here. It was already set up to
+  move to `snapshot_items`.
+
+The warehouse tests now run on both datasets.
 
 ## Questions to test yourself
 

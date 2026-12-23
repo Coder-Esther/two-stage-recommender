@@ -71,6 +71,15 @@ def test_leaky_detail_moves_to_snapshot(con):
     assert snapshot == [("Yes",), ("Yes",)]
 
 
+def test_text_prices_become_numbers(tmp_path):
+    items = [{**item(name), "price": price} for name, price in (("a", "from 70.61"), ("b", "—"), ("c", 5.0), ("d", None))]
+    write_raw(tmp_path, [review("u", "a", 1)], items)
+    build("Tiny", tmp_path, tmp_path / "tiny.duckdb")
+    with duckdb.connect(str(tmp_path / "tiny.duckdb"), read_only=True) as con:
+        prices = con.execute("SELECT price FROM warehouse.snapshot_items ORDER BY item_id").fetchall()
+    assert prices == [(70.61,), (None,), (5.0,), (None,)]
+
+
 def test_failed_build_keeps_last_good_warehouse(tmp_path):
     output = tmp_path / "tiny.duckdb"
     write_raw(tmp_path, [review("u", "a", 1)], [item("a")])

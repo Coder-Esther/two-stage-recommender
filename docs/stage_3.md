@@ -1,8 +1,10 @@
 # Stage 3: two-tower retrieval
 
-**Result: the two-tower model did not beat 30-day popularity on All_Beauty.** All
-numbers here come from running the code on the **validation** split. The test split
-has not been scored.
+**Result: the two-tower model lost to popularity on All_Beauty, but beat it on
+Musical_Instruments,** where many more users come back. All numbers here come from
+running the code on the **validation** split. The test split has not been scored.
+
+Sections are about All_Beauty unless they say Musical_Instruments.
 
 ## Run it
 
@@ -137,18 +139,69 @@ sampling**. The same setting then reached 9.20%.
 - 30 days was the shortest window we tried.
 - The full catalogue includes items that had not launched yet. A real shop would not
   have to rank those, so the "full" scores may be too low.
-- This says two-tower did not help on **this** data. Musical_Instruments may have
-  more returning users. We have not checked yet.
+- The All_Beauty result does not carry over to other data, as Musical_Instruments
+  shows.
+
+## Musical_Instruments
+
+Of its liked training reviews, 41% come from a user with an earlier review. On
+All_Beauty it is 8%.
+
+**Settings.** Recall@100 on a fixed sample of 50,000 validation users, seed 0:
+
+| Learns from the last | IDs only | Titles, stores and IDs |
+|---|---|---|
+| 30 days | 9.53% | 9.51% |
+| **90 days** | **10.13%** | **10.33%** |
+| 365 days | 9.13% | 9.67% |
+
+**Recall@100 on all 168,591 validation users,** for three random starts:
+
+| Model | Seed 0 | Seed 1 | Seed 2 | Average |
+|---|---|---|---|---|
+| Popular (90 days) | | | | 9.62% |
+| Item-to-item | | | | 9.75% |
+| Two-tower, IDs only | 10.00% | 10.02% | 10.32% | 10.11% |
+| Two-tower | 10.28% | 10.21% | 10.28% | 10.25% |
+| Two-tower mixed with item-to-item | 10.35% | 10.31% | 10.12% | 10.26% |
+
+**Recall@100 for known users and known items:**
+
+| Model | Seed 0 | Seed 1 | Seed 2 | Average |
+|---|---|---|---|---|
+| Popular (90 days) | | | | 7.02% |
+| Item-to-item | | | | 7.61% |
+| Two-tower, IDs only | 7.01% | 7.40% | 7.85% | 7.42% |
+| Two-tower | 8.73% | 8.57% | 8.71% | 8.67% |
+| **Two-tower mixed with item-to-item** | **9.05%** | **8.93%** | **8.96%** | **8.98%** |
+
+What we learned:
+
+- **Two-tower beats popularity in all three runs.** For known users and known items,
+  the gain in Recall@100 is 1.5 to 1.7 points, and every 95% range is above zero.
+- **Titles and stores help here.** For known users, every run with them beats every
+  run without them.
+- **Two methods find different things.** Mixing in item-to-item helped known users in
+  all three runs. For all users it makes no clear difference.
+- **New users lose a little at the top.** Their Recall@100 improves, but Recall@10 is
+  0.12 to 0.46 points worse than popularity in all three runs.
+- **New items are still very hard.** With seed 0 and the full catalogue, Recall@100 is
+  0.11% for known users and 0.04% for new users. Ranked only against each other, new
+  items score about 2%, where random would get 0.28%.
+
+To see another random start, add `--seed 1` to the report command.
 
 ## What this means for stage 4
 
-On this evidence, 30-day popularity is the best single source of candidates. Even
-so, ranking can only reorder what retrieval finds. With these candidates, ranking
-can't push recall above 9.78%.
+- Use Musical_Instruments, with two-tower mixed with item-to-item as the source of
+  candidates.
+- Ranking can only reorder what retrieval finds, so it can't push Recall@100 above
+  the retrieval score.
+- New users do worse at the top of the list, and fixing the order is a ranker's job.
 
 ## Checks
 
-There are 43 tests across all three stages, and all of them passed. Training the
+There are 62 tests across all three stages and both datasets, and all of them passed. Training the
 same setting twice gave identical scores.
 
 ## Questions to test yourself
@@ -161,5 +214,5 @@ same setting twice gave identical scores.
    to popular items without this correction?
 4. Training on all history gave 54 times as many examples but about half the score.
    Why can more data make a model worse?
-5. The two-tower model lost to popularity. If you were in charge, would you launch
+5. On All_Beauty, the two-tower model lost to popularity. If you were in charge, would you launch
    it, drop it or do something else? What evidence would change your mind?
