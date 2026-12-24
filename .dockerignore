@@ -1,0 +1,4 @@
+# Ignore everything except what the image needs, so data can never slip in.
+*
+!requirements-service.txt
+!src/service.py

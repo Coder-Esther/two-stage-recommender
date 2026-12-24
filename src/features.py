@@ -110,6 +110,25 @@ def match_clues(model, catalogue, users, candidates, history, similar):
     return table
 
 
+def candidate_lists(con, model, catalogue, history, ranking, min_shared, length=LIST_LENGTH):
+    """Retrieval: the two-tower and item-to-item mix for each user in history."""
+    similar = similar_items(con, history, min_shared)
+    lists = mix(
+        recommend(model, catalogue, history, length),
+        recommend_item_to_item(similar, recommend_popular(ranking, history), history),
+        length,
+    )
+    return lists, similar
+
+
+def describe(con, model, catalogue, known, new_user, lists, history, similar, item_table):
+    """Candidates as catalogue positions, and their clues. The last row is new_user."""
+    candidates = np.array([[catalogue.position[item] for item in lists[user]] for user in [*known, new_user]])
+    users = np.broadcast_to(user_clues(con, known)[:, None, :], (*candidates.shape, len(USER_CLUES)))
+    match = match_clues(model, catalogue, known, candidates, history, similar)
+    return candidates, np.concatenate([item_table[candidates], users, match], axis=2)
+
+
 def build_examples(con, model, catalogue, days, min_shared, keep_all_users, length=LIST_LENGTH):
     """Candidates and clues for each user, and which candidates they went on to like.
 
@@ -120,27 +139,15 @@ def build_examples(con, model, catalogue, days, min_shared, keep_all_users, leng
     known = [user for user in truth if history[user]]
     new_user = next(user for user in truth if not history[user])
     history = {user: history[user] for user in [*known, new_user]}  # one stands for all new users
-    popular = recommend_popular(rank_by_popularity(con, days), history)
-    similar = similar_items(con, history, min_shared)
-    lists = mix(
-        recommend(model, catalogue, history, length),
-        recommend_item_to_item(similar, popular, history),
-        length,
+    lists, similar = candidate_lists(
+        con, model, catalogue, history, rank_by_popularity(con, days), min_shared, length
     )
     found = {user: [item in truth[user] for item in lists[user]] for user in known}
     # A user with no correct candidate teaches the ranker nothing: every order is
     # equally wrong. Validation keeps everyone, so that its scores stay honest.
     known = [user for user in known if keep_all_users or any(found[user])]
-    candidates = np.array(
-        [[catalogue.position[item] for item in lists[user]] for user in known]
-        + [[catalogue.position[item] for item in lists[new_user]]]
-    )
-    items = item_clues(con, catalogue)[candidates]
-    users = np.broadcast_to(
-        user_clues(con, known)[:, None, :], (*candidates.shape, len(USER_CLUES))
-    )
-    clues = np.concatenate(
-        [items, users, match_clues(model, catalogue, known, candidates, history, similar)], axis=2
+    candidates, clues = describe(
+        con, model, catalogue, known, new_user, lists, history, similar, item_clues(con, catalogue)
     )
     return {
         "users": np.array(known),

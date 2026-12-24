@@ -110,9 +110,10 @@ def load_truth(con):
 def load_history(con, users):
     """Training items of each user. New users get an empty set."""
     history = {user: set() for user in users}
-    for user, item in con.execute("SELECT user_id, item_id FROM train").fetchall():
-        if user in history:
-            history[user].add(item)
+    for user, item in con.execute("""
+        SELECT user_id, item_id FROM train WHERE user_id IN (SELECT unnest($users))
+    """, {"users": list(history)}).fetchall():
+        history[user].add(item)
     return history
 
 
